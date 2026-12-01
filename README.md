@@ -7,8 +7,8 @@ The page opens on an interactive **3D payment card** (React Three Fiber) that ti
 
 | | |
 |---|---|
-| **Live site** | _add your Vercel URL_ |
-| **API** | _add your backend URL_ (`/health`) |
+| **Live site** | https://lumora-web-svg-adnan1.vercel.app |
+| **API** | https://lumora-api-svg-adnan1.vercel.app ([`/health`](https://lumora-api-svg-adnan1.vercel.app/health)) |
 | **Video walkthrough** | _add your Loom / YouTube (unlisted) link_ |
 
 | 3D hero (desktop) | Reduced-motion fallback | Mobile |
@@ -39,11 +39,11 @@ flowchart LR
         Form["Request-a-demo form<br/>client-side validation"]
     end
 
-    subgraph Vercel["Vercel (CDN)"]
+    subgraph VercelWeb["Vercel (CDN)"]
         Next["Next.js 15 App Router<br/>statically prerendered"]
     end
 
-    subgraph Host["Backend host (Render / Cloud Run / Fly / VPS)"]
+    subgraph VercelAPI["Vercel (Functions · Bun runtime)"]
         API["Bun + Elysia API"]
         CORS["CORS allow-list<br/>FRONTEND_ORIGIN"]
         RL["Per-IP rate limit"]
@@ -77,7 +77,7 @@ The frontend is a fully static page served from Vercel's edge; the only dynamic 
 | Backend runtime | **Bun** | Fast startup, native TypeScript, built-in test runner |
 | API framework | **Elysia** | Typed routes with built-in TypeBox (`t`) validation, lifecycle hooks, CORS plugin |
 | Email | **Nodemailer** over SMTP (TLS) | The standard, battle-tested SMTP client; works with Gmail app passwords |
-| Hosting | Vercel (frontend) + any Docker host (backend) | `render.yaml` and a `Dockerfile` included |
+| Hosting | **Vercel** for both: `lumora-web` (Next.js) and `lumora-api` (Elysia on the Bun runtime) | One platform, two projects; an optional `Dockerfile` is included for self-hosting |
 
 ## Project structure
 
@@ -94,18 +94,18 @@ olentra-fintech/
 │   │   └── …                      # Nav, Hero, Features, Security, Pricing, About, Faq, Footer
 │   ├── src/lib/                   # content data + API client
 │   └── .env.example
-├── backend/                       # Bun + Elysia API (deploy anywhere that runs Docker/Bun)
+├── backend/                       # Bun + Elysia API (deploy to Vercel)
 │   ├── src/index.ts               # server entry
-│   ├── src/app.ts                 # routes, CORS, rate limit, error handling
+│   ├── src/create-app.ts      # routes, CORS, rate limit, error handling
 │   ├── src/schema.ts              # request validation schema (Elysia t / TypeBox)
 │   ├── src/mailer.ts              # Nodemailer SMTP transport
 │   ├── src/templates.ts           # HTML/text email templates (escaped)
 │   ├── src/rate-limit.ts          # in-memory fixed-window limiter
 │   ├── src/config.ts              # typed env loading
 │   ├── tests/api.test.ts          # bun test suite
-│   ├── Dockerfile
+│   ├── vercel.json                # bunVersion → Bun runtime on Vercel
+│   ├── Dockerfile                 # optional, for self-hosting
 │   └── .env.example
-├── render.yaml                    # Render blueprint for the backend
 └── README.md
 ```
 
@@ -152,13 +152,13 @@ Without SMTP variables the API still starts; `POST /api/contact` then answers `5
 | `AUTO_REPLY` | no | `true` | Send a confirmation email to the submitter |
 | `RATE_LIMIT_MAX` | no | `5` | Max contact submissions per IP per window |
 | `RATE_LIMIT_WINDOW_MS` | no | `600000` | Rate-limit window (10 min) |
-| `TRUST_PROXY` | no | `true` | Read client IP from `X-Forwarded-For` (behind a platform proxy) |
+| `TRUST_PROXY` | no | `true` | Read client IP from `X-Forwarded-For` (set on Vercel) |
 
 ### Frontend (`frontend/.env.local` / Vercel project settings)
 
 | Variable | Required | Description |
 |---|---|---|
-| `NEXT_PUBLIC_API_URL` | **yes** | Public URL of the backend, no trailing slash (e.g. `https://lumora-api.onrender.com`). Inlined at build time — redeploy after changing it. |
+| `NEXT_PUBLIC_API_URL` | **yes** | Public URL of the backend, no trailing slash (e.g. `https://lumora-api-svg-adnan1.vercel.app`). Inlined at build time — redeploy after changing it. |
 | `NEXT_PUBLIC_SITE_URL` | no | Public site URL for Open Graph metadata |
 
 > Only `NEXT_PUBLIC_*` values reach the browser, and none of them are secrets.
@@ -200,36 +200,51 @@ sequenceDiagram
 
 ## Deployment
 
-### 1. Backend (Bun + Elysia)
+Both halves run on **Vercel** as two separate projects, so there is one dashboard, HTTPS everywhere and no server to babysit.
 
-> ⚠️ **Outbound SMTP is blocked on several free tiers.** Render **free** web services block ports 25/465/587, and Railway blocks SMTP on Free/Trial/Hobby (Pro only). Pick a host/plan that allows outbound SMTP on 465 or 587, for example **Render Starter (paid)**, **Google Cloud Run**, **Fly.io**, or any VPS.
+| Project | Root directory | Framework | Production URL |
+|---|---|---|---|
+| `lumora-web` | `frontend` | Next.js | https://lumora-web-svg-adnan1.vercel.app |
+| `lumora-api` | `backend` | Elysia (Bun runtime) | https://lumora-api-svg-adnan1.vercel.app |
 
-**Option A — Render (Blueprint, Starter plan)**
-1. Push this repo to GitHub.
-2. In Render: *New → Blueprint* → select the repo. `render.yaml` creates `lumora-api` from `backend/Dockerfile` with a `/health` check.
-3. Enter the secret values when prompted: `FRONTEND_ORIGIN`, `SMTP_USER`, `SMTP_PASS`, `MAIL_TO`, `MAIL_FROM`.
-4. Verify: `curl https://<service>.onrender.com/health`.
+### How the backend runs on Vercel
+- Vercel [detects Elysia](https://vercel.com/docs/frameworks/backend/elysia) from `src/index.ts`, which **default-exports** the app (`app.listen()` is not used on Vercel; `src/index.ts` only calls it when the `VERCEL` env var is absent, so `bun run dev` still works locally).
+- `backend/vercel.json` sets `"bunVersion": "1.4.x"` to run on the **Bun runtime**.
+- Every request is served by a Vercel Function (Fluid compute). SMTP uses **port 465** (implicit TLS) by default because Vercel blocks port 25; 465 and 587 are allowed.
+- ⚠️ **The rate limiter is in-memory.** On serverless, limits are tracked per warm function instance, so they are best-effort (they throttle bursts from one IP, but are not a global hard cap and reset on cold starts). For strict limits use Vercel Firewall rate limiting or a shared store such as Upstash Redis.
 
-**Option B — Google Cloud Run (has a free tier, allows SMTP on 465/587)**
-```bash
-cd backend
-gcloud run deploy lumora-api --source . --region europe-west1 --allow-unauthenticated \
-  --set-env-vars FRONTEND_ORIGIN=https://<your-app>.vercel.app,SMTP_HOST=smtp.gmail.com,SMTP_PORT=465,SMTP_USER=<you@gmail.com>,MAIL_TO=<you@gmail.com> \
-  --set-secrets SMTP_PASS=lumora-smtp-pass:latest   # store the app password in Secret Manager
-```
+### Deploy from scratch
+1. **Push the repo to GitHub** and import it in Vercel **twice**:
+   - Project `lumora-api` → *Root Directory* `backend` (framework preset: Elysia).
+   - Project `lumora-web` → *Root Directory* `frontend` (framework preset: Next.js).
+2. **Set environment variables** (Settings → Environment Variables):
+   - `lumora-api`: `FRONTEND_ORIGIN` (the web URL(s), comma-separated), `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `TRUST_PROXY=true`, plus the secrets from [Enabling email](#enabling-email).
+   - `lumora-web`: `NEXT_PUBLIC_API_URL` = the API URL (no trailing slash), `NEXT_PUBLIC_SITE_URL` = the web URL.
+3. **Deployment Protection:** for public access set *Settings → Deployment Protection → Vercel Authentication* to **Disabled** on both projects (or at least not covering Production), otherwise visitors get a Vercel login wall.
+4. **Redeploy** whenever you change env vars. `NEXT_PUBLIC_*` values are inlined at build time and backend values are read at function start, so a new deployment is needed for either to take effect.
+5. Verify: `curl https://<api>/health`, then submit the form on the live site.
 
-**Any Docker host / VPS**
-```bash
-cd backend
-docker build -t lumora-api .
-docker run -d -p 3001:3001 --env-file .env --restart unless-stopped lumora-api
-```
+> CORS: `FRONTEND_ORIGIN` must contain every origin the site is served from (the stable production domain and any custom domain). Preview URLs are not allowed unless you add them.
 
-### 2. Frontend (Vercel)
-1. *Add New → Project* → import the repo, set **Root Directory = `frontend`** (framework auto-detected as Next.js).
-2. Environment variables: `NEXT_PUBLIC_API_URL=https://<your-backend>` (and optionally `NEXT_PUBLIC_SITE_URL`).
-3. Deploy. Then set the backend's `FRONTEND_ORIGIN` to the Vercel URL (add your custom domain too, comma-separated) and redeploy the backend.
-4. Test the live form end-to-end; you should receive the lead email and the auto-reply.
+### Enabling email
+The API is deployed and fully wired, but the SMTP secrets are intentionally **not** set, so `POST /api/contact` currently answers `503 Email service is not configured`. To turn email on:
+
+1. In Google Account → Security, enable **2-Step Verification**, then create an app password at <https://myaccount.google.com/apppasswords>.
+2. In Vercel open project **`lumora-api` → Settings → Environment Variables** and add (Production; mark `SMTP_PASS` as *Sensitive*):
+
+   | Variable | Value |
+   |---|---|
+   | `SMTP_USER` | your Gmail address, e.g. `you@gmail.com` |
+   | `SMTP_PASS` | the 16-character app password (spaces are ignored) |
+   | `MAIL_TO` | inbox that should receive demo requests |
+   | `MAIL_FROM` | *(optional)* e.g. `Lumora Website <you@gmail.com>` — defaults to `SMTP_USER` |
+
+   `SMTP_HOST=smtp.gmail.com` and `SMTP_PORT=465` are already set.
+3. **Redeploy `lumora-api`** (Deployments → ⋯ on the latest → *Redeploy*). Env changes only apply to new deployments.
+4. Check `GET /health` → `"emailConfigured": true`, then submit the form on the live site. You should receive the lead email and the visitor gets an auto-reply.
+
+### Self-hosting the backend (optional)
+`backend/Dockerfile` runs the same app with `bun src/index.ts` on any Docker host (`docker build -t lumora-api . && docker run -p 3001:3001 --env-file .env lumora-api`). Note that some hosts block outbound SMTP on free plans (e.g. Render free, Railway Hobby).
 
 ## Security notes
 - **No secrets in git.** All credentials come from environment variables; `.gitignore` excludes every `.env*` file except the `.env.example` templates, which contain placeholders only.
@@ -240,7 +255,7 @@ docker run -d -p 3001:3001 --env-file .env --restart unless-stopped lumora-api
 - **Injection-safe emails:** HTML escaping and header-newline stripping on all user input.
 - **Hardening headers** on API responses (`nosniff`, `no-referrer`, `DENY` framing) and on the site via `next.config.ts`; `X-Powered-By` disabled.
 - **Opaque errors:** internal errors are logged, never returned to the client.
-- The rate limiter is in-memory (fine for one instance). For multiple instances, swap it for Redis/Upstash.
+- The rate limiter is in-memory: per function instance on Vercel, so it is best-effort. Use Vercel Firewall rate limits or Upstash Redis for a strict global limit.
 
 ## Performance & accessibility
 - The page is **statically prerendered**; Three.js is **code-split** and loaded with `next/dynamic({ ssr: false })` only after hydration. A CSS card is rendered on the server and shown while the 3D chunk loads.

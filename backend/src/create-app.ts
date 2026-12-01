@@ -23,6 +23,7 @@ export function createApp({ config = loadConfig(), mailer }: AppDeps = {}) {
           origin: config.allowedOrigins,
           methods: ['GET', 'POST', 'OPTIONS'],
           allowedHeaders: ['Content-Type'],
+          exposeHeaders: ['Retry-After', 'X-RateLimit-Remaining'],
           maxAge: 600,
         }),
       )

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { createApp } from '../src/app'
+import { createApp } from '../src/create-app'
 import { loadConfig } from '../src/config'
 import type { Mailer } from '../src/mailer'
 import { escapeHtml, oneLine } from '../src/templates'
